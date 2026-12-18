@@ -3,7 +3,7 @@ import { feedbackSchema } from "@/constants";
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/action/auth.action";
 import { getRandomInterviewCover } from "@/lib/utils";
-import { groq, createGroq } from "@ai-sdk/groq";
+import { groqModel, parseQuestionList } from "@/lib/ai";
 import { generateText } from "ai";
 import {
   analyseTranscript,
@@ -87,9 +87,8 @@ export async function createInterview(
       return { success: false, error: "Role, level, and amount are required." };
     }
 
-    const groqProvider = createGroq({ apiKey: process.env.GROQ_API_KEY! });
     const { text } = await generateText({
-      model: groqProvider("llama-3.3-70b-versatile"),
+      model: groqModel(),
       prompt: `Prepare questions for a job interview.
         The job role is ${role}.
         The job experience level is ${level}.
@@ -104,11 +103,8 @@ export async function createInterview(
         Thank you!`,
     });
 
-    let parsedQuestions: string[] = [];
-    try {
-      parsedQuestions = JSON.parse(text);
-      if (!Array.isArray(parsedQuestions)) parsedQuestions = [];
-    } catch {
+    const parsedQuestions = parseQuestionList(text);
+    if (parsedQuestions.length === 0) {
       return {
         success: false,
         error: "Failed to generate valid questions. Please try again.",
@@ -180,10 +176,8 @@ Use these only to add gentle, practical delivery coaching to your feedback. Do N
     const stats = analyseTranscript(transcript);
     const { ceiling, reason: ceilingReason } = evidenceCeiling(stats);
 
-    const groqProvider = createGroq({ apiKey: process.env.GROQ_API_KEY! });
-
     const { text } = await generateText({
-      model: groqProvider("llama-3.3-70b-versatile"),
+      model: groqModel(),
       // Deterministic. The same transcript must produce the same grade, or the
       // progress chart is measuring noise instead of improvement.
       temperature: 0,

@@ -3,7 +3,7 @@ import { timingSafeEqual } from "crypto";
 import { getRandomInterviewCover } from "@/lib/utils";
 import { db } from "@/firebase/admin";
 import { generateText } from "ai";
-import { createGroq } from "@ai-sdk/groq";
+import { groqModel, parseQuestionList } from "@/lib/ai";
 
 // firebase-admin needs the Node runtime.
 export const runtime = "nodejs";
@@ -176,9 +176,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const groqProvider = createGroq({ apiKey: process.env.GROQ_API_KEY! });
     const { text } = await generateText({
-      model: groqProvider("llama-3.3-70b-versatile"),
+      model: groqModel(),
       prompt: `Prepare questions for a job interview.
         The job role is ${role}.
         The job experience level is ${level}.
@@ -191,20 +190,7 @@ export async function POST(request: Request) {
         ["Question 1", "Question 2", "Question 3"]`,
     });
 
-    let parsedQuestions: string[] = [];
-    try {
-      const cleaned = text
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-      const candidate = JSON.parse(cleaned);
-      if (Array.isArray(candidate)) {
-        parsedQuestions = candidate.map((q) => String(q)).filter(Boolean);
-      }
-    } catch {
-      parsedQuestions = [];
-    }
-
+    const parsedQuestions = parseQuestionList(text);
     if (parsedQuestions.length === 0) {
       return toolResponse(
         toolCallId,

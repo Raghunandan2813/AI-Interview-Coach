@@ -3,6 +3,7 @@ enum MessageTypeEnum {
   FUNCTION_CALL = "function-call",
   FUNCTION_CALL_RESULT = "function-call-result",
   ADD_MESSAGE = "add-message",
+  STATUS_UPDATE = "status-update",
 }
 
 enum MessageRoleEnum {
@@ -44,7 +45,16 @@ interface FunctionCallResultMessage extends BaseMessage {
   };
 }
 
+// Sent when the call changes state. On "ended", endedReason says why — the
+// only place a server-side failure (no credit, provider error) is reported.
+interface StatusUpdateMessage extends BaseMessage {
+  type: MessageTypeEnum.STATUS_UPDATE;
+  status: string;
+  endedReason?: string;
+}
+
 type Message =
   | TranscriptMessage
   | FunctionCallMessage
-  | FunctionCallResultMessage;
+  | FunctionCallResultMessage
+  | StatusUpdateMessage;
