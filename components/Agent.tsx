@@ -51,6 +51,45 @@ interface LiveAnswerFeedback {
 // problems, and must never reach the user as a red toast.
 const BENIGN_CALL_ERROR = /meeting (has )?ended|call (has )?ended|ejected|left the meeting/i;
 
+// When Vapi's servers end a call because something failed (no credit, a voice
+// or model provider error, a missing assistant), the browser only sees the
+// benign "Meeting has ended" above. The real cause arrives as the endedReason
+// of the final status update, so that is where failures have to be caught.
+const CALL_FAILURE_REASON = /error|fail|not-found|insufficient|invalid|unauthori[sz]ed|denied|permission/i;
+
+// Vapi forwards errors from its API, from Daily and from the browser, each in
+// its own shape: a field may be a string, an array of validation messages or
+// a nested object. Return the first readable message.
+type CallErrorShape = {
+  errorMsg?: unknown;
+  msg?: unknown;
+  message?: unknown;
+  errorDetail?: unknown;
+  error?: CallErrorShape;
+};
+
+const describeCallError = (error: unknown): string | null => {
+  const outer = (error ?? {}) as CallErrorShape;
+  const inner = outer.error ?? {};
+  const candidates: unknown[] = [
+    outer.errorMsg,
+    inner.errorMsg,
+    inner.error?.msg,
+    inner.msg,
+    inner.message,
+    inner.errorDetail,
+    outer.message,
+    error,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate;
+    if (Array.isArray(candidate) && candidate.length > 0) {
+      return candidate.map(String).join('; ');
+    }
+  }
+  return null;
+};
+
 const FILLER_WORD_REGEX =
   /\b(um+|uh+|erm|ah+|like|you know|actually|basically|literally)\b/gi;
 
@@ -139,6 +178,9 @@ const Agent = ({userName , userId, type, interviewId, questions} : AgentProps) =
   const lastActivityAt = React.useRef<number>(Date.now());
   const [isStarting, setIsStarting] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  // Set when the error listener has already told the user why a call failed,
+  // so a failed start doesn't stack a vaguer second toast on top.
+  const errorToastShown = React.useRef(false);
 
   // Single path for ending a call, so the End button, the idle guard and any
   // future caller can't stack stop() requests on a closed meeting.
@@ -198,6 +240,17 @@ const Agent = ({userName , userId, type, interviewId, questions} : AgentProps) =
       }
     };
     const onMessage = (message : Message) => {
+      if (
+        message.type === 'status-update' &&
+        message.status === 'ended' &&
+        message.endedReason &&
+        CALL_FAILURE_REASON.test(message.endedReason)
+      ) {
+        console.error('Vapi ended the call:', message.endedReason);
+        errorToastShown.current = true;
+        toast.error(`The voice service ended the call: ${message.endedReason}`);
+        return;
+      }
       if(message.type === 'transcript' && message.transcriptType === 'final'){
         lastActivityAt.current = Date.now();
         const newMessage = {role: mapRole(message.role), content: message.transcript}
@@ -231,11 +284,7 @@ const Agent = ({userName , userId, type, interviewId, questions} : AgentProps) =
     // Vapi surfaces microphone and connection failures here. Swallowing them
     // into console.log makes a dead mic look like a working call.
     const onError = (error: any) => {
-      const message =
-        error?.errorMsg ||
-        error?.error?.message ||
-        error?.message ||
-        (typeof error === 'string' ? error : null);
+      const message = describeCallError(error);
 
       // A finished interview is a success. Reporting it as an error told users
       // their session had failed right as it completed.
@@ -245,6 +294,7 @@ const Agent = ({userName , userId, type, interviewId, questions} : AgentProps) =
       }
 
       console.error('Vapi error', error);
+      errorToastShown.current = true;
       toast.error(
         message
           ? `Call error: ${message}`
@@ -355,7 +405,15 @@ const Agent = ({userName , userId, type, interviewId, questions} : AgentProps) =
   if(success && id){
     router.push(`/interview/${interviewId}/feedback`)
   }else{
-    console.log('Error saving feedback');
+    console.error('Error saving feedback');
+    // If the call itself failed, the user has already been told why.
+    if (!errorToastShown.current) {
+      toast.error(
+        messages.length === 0
+          ? 'Nothing was said in that call, so there is nothing to score.'
+          : 'Could not score this interview. Please try again.',
+      );
+    }
     router.push('/home');
   }
  }
@@ -410,9 +468,11 @@ const Agent = ({userName , userId, type, interviewId, questions} : AgentProps) =
       }
 
       setCallStatus(CallStatus.CONNECTING);
+      errorToastShown.current = false;
 
+      let call: Awaited<ReturnType<typeof vapi.start>>;
       if (type === 'generate') {
-        await vapi.start(process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID!, {
+        call = await vapi.start(process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID!, {
           variableValues: {
             userid: userId,
           },
@@ -422,11 +482,23 @@ const Agent = ({userName , userId, type, interviewId, questions} : AgentProps) =
           ? questions.map((question) => `- ${question}`).join('\n')
           : '';
 
-        await vapi.start(interviewer, {
+        call = await vapi.start(interviewer, {
           variableValues: {
             questions: formattedQuestions,
           },
         });
+      }
+
+      // vapi.start() does not throw when Vapi refuses the call (no credit, a
+      // rejected key or config, a failed connection): it reports the reason
+      // through the 'error' listener and resolves to null. Unchecked, that
+      // left the screen on "Connecting…" with no way to try again.
+      if (!call) {
+        setCallStatus(CallStatus.INACTIVE);
+        exitFullscreen();
+        if (!errorToastShown.current) {
+          toast.error('Could not start the call. Please try again.');
+        }
       }
     } catch (e) {
       console.error('Failed to start call', e);

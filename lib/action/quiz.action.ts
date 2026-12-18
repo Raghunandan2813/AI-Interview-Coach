@@ -1,7 +1,7 @@
 "use server";
 
-import { groq, createGroq } from "@ai-sdk/groq";
 import { generateText } from "ai";
+import { groqModel } from "@/lib/ai";
 import { db } from "@/firebase/admin";
 import { getCurrentUser } from "@/lib/action/auth.action";
 
@@ -42,11 +42,8 @@ export async function generateQuizQuestions(
     ];
     const finalTopic = topic && topic.trim() !== "" ? topic : defaultTopics[Math.floor(Math.random() * defaultTopics.length)];
 
-    const groqProvider = createGroq({ apiKey: process.env.GROQ_API_KEY! });
-    
-    // Using llama-3.3-70b-versatile for fast reasoning
     const { text } = await generateText({
-      model: groqProvider("llama-3.3-70b-versatile"),
+      model: groqModel(),
       system: `You are an expert technical interviewer designing a fun multiple-choice quiz. Return ONLY valid JSON, adhering exactly to the structure requested, with absolutely no markdown wrapping, no markdown \`\`\`json\`\`\` fences, and no conversational text.`,
       prompt: `Generate 5 multiple-choice questions on the topic: "${finalTopic}".
       
