@@ -16,6 +16,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, UserCredential } from "firebase/auth";
+import { FirebaseError } from "firebase/app";
 import { auth } from "@/firebase/client";
 import { signUp , signIn} from "@/lib/action/auth.action";
 const authFormSchema = (type: FormType) => {
@@ -135,6 +136,28 @@ const AuthForm = ({ type }: AuthFormProps) => {
       toast.success("Signed in with Google successfully.");
       router.push("/home");
     } catch (error) {
+      const code = error instanceof FirebaseError ? error.code : undefined;
+
+      // The user closed the Google window, or clicked twice. Nothing failed.
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        return;
+      }
+
+      // On desktop, Firebase downloads Google's sign-in iframe on the first
+      // click and only then opens the window. On a slow connection that
+      // outlasts the browser's allowance for opening a popup from a click, so
+      // the window is blocked. The iframe stays loaded, so a fresh click opens
+      // the window immediately: offer one right in the toast.
+      if (code === "auth/popup-blocked") {
+        toast.error("Your browser blocked the Google sign-in window.", {
+          description:
+            "Click Try again. If it is blocked again, allow pop-ups for this site in your browser.",
+          action: { label: "Try again", onClick: () => void handleGoogleSignIn() },
+          duration: 15000,
+        });
+        return;
+      }
+
       console.error(error);
       toast.error("There was an error with Google Sign-In.");
     } finally {
